@@ -1,0 +1,404 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Glasshouse IP-Aware AI Computation Gateway API",
+    "version": "1.0.0",
+    "description": "Fail-closed tenant-isolated API for Private Asset Vault, IP Intelligence, Adaptive Disclosure, AI Provider Gateway, Governance, and Webhooks."
+  },
+  "security": [{ "bearerAuth": [] }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API token (gh_...) or short-lived session credential (ghs_...)."
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "schema": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "description": "Optional idempotency key (8-128 URL-safe characters) for POST replay protection."
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "schema": { "type": "string" }
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "requestId"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "requestId": { "type": "string" }
+            }
+          }
+        }
+      },
+      "DisclosurePolicy": {
+        "type": "object",
+        "required": [
+          "maxDisclosure",
+          "allowedCategories",
+          "prohibitedCategories",
+          "allowedProviders",
+          "requireHumanApproval"
+        ],
+        "properties": {
+          "maxDisclosure": {
+            "type": "string",
+            "enum": ["structural", "abstracted", "pseudonymized", "selective", "original"]
+          },
+          "allowedCategories": { "type": "array", "items": { "type": "string" } },
+          "prohibitedCategories": { "type": "array", "items": { "type": "string" } },
+          "allowedProviders": { "type": "array", "items": { "type": "string" } },
+          "requireHumanApproval": { "type": "boolean" }
+        }
+      },
+      "PublishPolicyRequest": {
+        "type": "object",
+        "required": ["scopeType", "scopeId", "version", "policy"],
+        "properties": {
+          "scopeType": { "type": "string", "enum": ["organization", "project", "asset", "task"] },
+          "scopeId": { "type": "string" },
+          "version": { "type": "string" },
+          "policy": { "$ref": "#/components/schemas/DisclosurePolicy" }
+        }
+      },
+      "RegisterWebhookRequest": {
+        "type": "object",
+        "required": ["url", "events"],
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "asset.uploaded",
+                "asset.scanned",
+                "asset.deleted",
+                "task.completed",
+                "task.blocked",
+                "policy.published",
+                "deletion.completed"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "security": [],
+        "summary": "Liveness check",
+        "responses": { "200": { "description": "Healthy" } }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "security": [],
+        "summary": "Dependency readiness probe status",
+        "responses": {
+          "200": { "description": "Ready" },
+          "503": { "description": "Degraded" }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Bearer-authenticated Prometheus metrics exposition",
+        "responses": {
+          "200": { "description": "Prometheus metrics text" },
+          "401": { "description": "Metrics token missing or invalid" }
+        }
+      }
+    },
+    "/ui": {
+      "get": {
+        "security": [],
+        "summary": "Control-plane web console HTML",
+        "responses": { "200": { "description": "Web console shell" } }
+      }
+    },
+    "/v1/auth/tokens": {
+      "post": {
+        "summary": "Issue scoped API token",
+        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
+        "responses": { "201": { "description": "Token issued once" } }
+      }
+    },
+    "/v1/auth/tokens/{tokenId}": {
+      "delete": {
+        "summary": "Revoke an API token",
+        "parameters": [
+          { "name": "tokenId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Revoked" } }
+      }
+    },
+    "/v1/auth/sessions/current": {
+      "delete": {
+        "summary": "Revoke current session",
+        "responses": { "200": { "description": "Session revoked" } }
+      }
+    },
+    "/v1/providers": {
+      "get": {
+        "summary": "List configured AI providers (secret references redacted)",
+        "responses": { "200": { "description": "Provider summaries" } }
+      }
+    },
+    "/v1/projects/{projectId}/memberships": {
+      "get": {
+        "summary": "List project memberships",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": { "200": { "description": "Member list" } }
+      },
+      "post": {
+        "summary": "Grant or update project role",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "200": { "description": "Membership updated" } }
+      }
+    },
+    "/v1/projects/{projectId}/memberships/{userId}": {
+      "delete": {
+        "summary": "Revoke project membership",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "userId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Membership revoked" } }
+      }
+    },
+    "/v1/projects/{projectId}/policies/evaluate": {
+      "post": {
+        "summary": "Evaluate restrictive inheritance across supplied policy layers",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "200": { "description": "Effective policy" } }
+      }
+    },
+    "/v1/projects/{projectId}/assets": {
+      "post": {
+        "summary": "Upload encrypted asset (starts quarantined)",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "201": { "description": "Asset created" } }
+      },
+      "get": {
+        "summary": "List project assets with cursor pagination",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": { "200": { "description": "Paginated asset summaries" } }
+      }
+    },
+    "/v1/projects/{projectId}/assets/{assetId}": {
+      "get": {
+        "summary": "Get asset metadata and version history",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Asset detail" } }
+      },
+      "delete": {
+        "summary": "Delete asset and purge knowledge",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Deletion summary" } }
+      }
+    },
+    "/v1/projects/{projectId}/assets/{assetId}/versions/{version}/scan": {
+      "post": {
+        "summary": "Run malware scan verification for an asset version",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "version", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "200": { "description": "Scan verdict" } }
+      }
+    },
+    "/v1/projects/{projectId}/assets/{assetId}/versions/{version}/ingest": {
+      "post": {
+        "summary": "Parse and classify an available asset version",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "version", "in": "path", "required": true, "schema": { "type": "integer" } },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": { "200": { "description": "Ingestion summary" } }
+      }
+    },
+    "/v1/projects/{projectId}/assets/{assetId}/versions/{version}/knowledge": {
+      "get": {
+        "summary": "List classified knowledge units for an asset version",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "version", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Knowledge units and edges" } }
+      }
+    },
+    "/v1/projects/{projectId}/knowledge": {
+      "get": {
+        "summary": "Query filtered project knowledge units",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": { "200": { "description": "Filtered knowledge" } }
+      }
+    },
+    "/v1/projects/{projectId}/tasks/execute": {
+      "post": {
+        "summary": "Execute policy-governed AI task via disclosure and provider gateway",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": {
+          "200": { "description": "Task completed" },
+          "202": { "description": "Human approval required" },
+          "422": { "description": "Blocked or insufficient authorized context" }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/tasks/{taskId}/receipt": {
+      "get": {
+        "summary": "Get content-free disclosure receipt for a task",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "taskId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Disclosure receipt" } }
+      }
+    },
+    "/v1/projects/{projectId}/policies": {
+      "post": {
+        "summary": "Publish a scoped disclosure policy",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PublishPolicyRequest" } } }
+        },
+        "responses": { "201": { "description": "Policy published" } }
+      },
+      "get": {
+        "summary": "List stored policies or resolve effective inherited policy (?effective=true)",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "effective", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "assetId", "in": "query", "schema": { "type": "string" } },
+          { "name": "taskId", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Policy list or resolved policy" } }
+      }
+    },
+    "/v1/projects/{projectId}/audit": {
+      "get": {
+        "summary": "Query content-free project audit events",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          {
+            "name": "policyDecision",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["allow", "deny", "approval_required"] }
+          },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Cursor" }
+        ],
+        "responses": { "200": { "description": "Paginated audit events" } }
+      }
+    },
+    "/v1/projects/{projectId}/deletions/{assetId}": {
+      "post": {
+        "summary": "Execute auditable multi-store asset deletion job",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "assetId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "responses": {
+          "200": { "description": "Deletion completed" },
+          "202": { "description": "Partial purge recorded" }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/export": {
+      "get": {
+        "summary": "Export content-free project metadata, policies, deletions, and audit bundle",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": { "200": { "description": "Metadata export bundle" } }
+      }
+    },
+    "/v1/projects/{projectId}/webhooks": {
+      "post": {
+        "summary": "Register an HTTPS webhook endpoint (signingSecret returned once)",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "$ref": "#/components/parameters/IdempotencyKey" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RegisterWebhookRequest" } } }
+        },
+        "responses": { "201": { "description": "Endpoint registered" } }
+      },
+      "get": {
+        "summary": "List project webhook endpoints",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": { "200": { "description": "Webhook endpoints" } }
+      }
+    },
+    "/v1/projects/{projectId}/ui-state": {
+      "get": {
+        "summary": "Server-authoritative project UI state and role capabilities",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectId" }],
+        "responses": { "200": { "description": "UI snapshot and capabilities" } }
+      }
+    }
+  }
+}

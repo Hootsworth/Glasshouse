@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run security:check
+
+  postgres-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: glasshouse_migrator
+          POSTGRES_PASSWORD: glasshouse_ci_password
+          POSTGRES_DB: glasshouse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U glasshouse_migrator -d glasshouse_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply migrations and verify tenant RLS
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGUSER: glasshouse_migrator
+          PGPASSWORD: glasshouse_ci_password
+          PGDATABASE: glasshouse_test
+        run: |
+          psql -v ON_ERROR_STOP=1 -f migrations/001_security_foundation.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/002_asset_vault.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/003_identity_and_sessions.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/004_ip_intelligence.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/005_disclosure_and_gateway.sql
+          psql -v ON_ERROR_STOP=1 -f migrations/006_governance_and_api.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/verify-postgres-rls.sql
